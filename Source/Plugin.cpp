@@ -134,7 +134,7 @@ public:
 
                 switch (activeSoundType)
                 {
-                    case 0: // Поющая чаша
+                    case 0:
                     {
                         double env = std::min (1.0, t / 0.045) * std::exp (-t * 0.95);
                         double s = 0.55 * std::sin (twoPi * 220.0 * t)
@@ -144,7 +144,7 @@ public:
                         sample = (float) (0.28 * env * s);
                         break;
                     }
-                    case 1: // Хрустальный звон
+                    case 1:
                     {
                         auto note = [&] (double start, double freq) -> double
                         {
@@ -158,7 +158,7 @@ public:
                         sample = (float) (0.22 * s);
                         break;
                     }
-                    case 2: // Дзен-колокол
+                    case 2:
                     {
                         double env = std::min (1.0, t / 0.015) * std::exp (-t * 1.05);
                         double s = 0.60 * std::sin (twoPi * 330.0 * t)
@@ -168,7 +168,7 @@ public:
                         sample = (float) (0.27 * env * s);
                         break;
                     }
-                    case 3: // Глубокий гонг
+                    case 3:
                     {
                         double env = std::min (1.0, t / 0.16) * std::exp (-t * 0.72);
                         double s = 0.55 * std::sin (twoPi * 110.0 * t)
@@ -178,7 +178,7 @@ public:
                         sample = (float) (0.30 * env * s);
                         break;
                     }
-                    default: // Классический писк
+                    default:
                     {
                         double cyc = std::fmod (t, 0.5);
                         double gate = 0.0;
@@ -248,7 +248,6 @@ private:
     int activeSoundType = 0;
 };
 
-// Минималистичный тёмный стеклянный стиль UI
 class AyawaLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
@@ -487,4 +486,199 @@ public:
         float orbRadius = 0.0f;
         getOrbGeometry (orbCenter, orbRadius);
 
-        if (e.position.getDistanceFrom (orbCenter) <= orbRadius * 1.0
+        if (e.position.getDistanceFrom (orbCenter) <= orbRadius * 1.06f)
+            triggerOrbToggle();
+    }
+
+    void mouseExit (const juce::MouseEvent&) override
+    {
+        targetMouseX = 0.0f;
+        targetMouseY = 0.0f;
+        isHoveringOrb = false;
+        setMouseCursor (juce::MouseCursor::NormalCursor);
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        auto bounds = getLocalBounds().toFloat();
+        float w = bounds.getWidth();
+        float h = bounds.getHeight();
+        float sphereAreaH = std::max (140.0f, h - 228.0f - 82.0f);
+
+        juce::Point<float> orbCenter;
+        float baseOrbRadius = 0.0f;
+        getOrbGeometry (orbCenter, baseOrbRadius);
+
+        float clickScale = 1.0f
+                         + std::sin (clickPulse * juce::MathConstants<float>::pi) * 0.09f
+                         - std::sin (clickPulse * juce::MathConstants<float>::twoPi) * 0.03f;
+        float orbRadius = baseOrbRadius * clickScale * (1.0f + hoverAmount * 0.035f);
+
+        bool isRunning = proc.running.load();
+        double rem = std::max (0.0, proc.left.load());
+        double dur = std::max (1.0, proc.duration());
+        float progress = static_cast<float> (std::clamp (rem / dur, 0.0, 1.0));
+
+        float breath = 0.5f + 0.5f * std::sin (timePhase * 0.75f);
+        float currentHue = std::fmod (baseHue, 1.0f);
+
+        auto primaryCol   = juce::Colour::fromHSV (currentHue, 0.54f, 0.96f, 1.0f);
+        auto secondaryCol = juce::Colour::fromHSV (std::fmod (currentHue + 0.14f, 1.0f), 0.48f, 1.0f, 1.0f);
+        lnf.accent = primaryCol;
+
+        juce::ColourGradient bgGrad (
+            primaryCol.withMultipliedBrightness (0.24f + 0.04f * breath + 0.05f * clickPulse),
+            orbCenter.x + mouseX * 16.0f, orbCenter.y + mouseY * 12.0f,
+            juce::Colour (0xff07080b), orbCenter.x, h, true);
+        g.setGradientFill (bgGrad);
+        g.fillAll();
+
+        float auraR = orbRadius * (1.85f + 0.12f * breath + 0.20f * clickPulse);
+        juce::ColourGradient auraGrad (
+            primaryCol.withAlpha (0.30f + 0.09f * breath + 0.14f * clickPulse + 0.05f * hoverAmount),
+            orbCenter.x, orbCenter.y,
+            primaryCol.withAlpha (0.0f), orbCenter.x + auraR, orbCenter.y, true);
+        g.setGradientFill (auraGrad);
+        g.fillEllipse (orbCenter.x - auraR, orbCenter.y - auraR, auraR * 2.0f, auraR * 2.0f);
+
+        if (rippleActive)
+        {
+            float ripR = baseOrbRadius * (1.02f + rippleProgress * 1.15f);
+            float ripAlpha = (1.0f - rippleProgress) * (1.0f - rippleProgress) * 0.65f;
+            float ripStroke = 2.2f * (1.0f - rippleProgress * 0.6f);
+            g.setColour (primaryCol.withAlpha (ripAlpha));
+            g.drawEllipse (orbCenter.x - ripR, orbCenter.y - ripR, ripR * 2.0f, ripR * 2.0f, ripStroke);
+        }
+
+        std::vector<ProjectedPt> backPts, frontPts;
+        backPts.reserve (particles.size() / 2 + 8);
+        frontPts.reserve (particles.size() / 2 + 8);
+
+        float camYaw   = mouseX * 0.28f;
+        float camPitch = mouseY * 0.22f;
+        float cosY = std::cos (camYaw),   sinY = std::sin (camYaw);
+        float cosP = std::cos (camPitch), sinP = std::sin (camPitch);
+        float wavePush = rippleActive ? std::sin (rippleProgress * juce::MathConstants<float>::pi) * 0.18f : 0.0f;
+
+        for (const auto& pt : particles)
+        {
+            float r = baseOrbRadius * (pt.radiusMult + 0.05f * breath + wavePush);
+            float x0 = r * std::cos (pt.phi) * std::cos (pt.theta);
+            float y0 = r * std::sin (pt.phi);
+            float z0 = r * std::cos (pt.phi) * std::sin (pt.theta);
+
+            float cy = std::cos (pt.orbitTiltX), sy = std::sin (pt.orbitTiltX);
+            float y1 = y0 * cy - z0 * sy;
+            float z1 = y0 * sy + z0 * cy;
+
+            float x2 = x0 * cosY + z1 * sinY;
+            float z2 = -x0 * sinY + z1 * cosY;
+            float y2 = y1 * cosP - z2 * sinP;
+            float z3 = y1 * sinP + z2 * cosP;
+
+            float persp = (baseOrbRadius * 4.2f) / (baseOrbRadius * 4.2f - z3);
+            float sx = orbCenter.x + x2 * persp;
+            float sy2 = orbCenter.y + y2 * persp;
+
+            float depthNorm = std::clamp ((z3 / (baseOrbRadius * 2.0f)) * 0.5f + 0.5f, 0.0f, 1.0f);
+            float twinkle = 0.45f + 0.55f * (0.5f + 0.5f * std::sin (pt.twinklePh));
+            float alpha = (0.12f + 0.62f * depthNorm) * twinkle;
+            float sz = pt.size * persp * (0.65f + 0.55f * depthNorm);
+
+            auto col = juce::Colour::fromHSV (
+                std::fmod (currentHue + pt.hueOffset + 1.0f, 1.0f), 0.42f, 1.0f, 1.0f);
+
+            ProjectedPt proj { sx, sy2, z3, sz, alpha, col };
+            if (z3 < 0.0f) backPts.push_back (proj);
+            else           frontPts.push_back (proj);
+        }
+
+        auto drawParticles = [&] (const std::vector<ProjectedPt>& list)
+        {
+            for (const auto& pt : list)
+            {
+                g.setColour (pt.col.withAlpha (pt.alpha * 0.30f));
+                g.fillEllipse (pt.x - pt.size * 2.3f, pt.y - pt.size * 2.3f, pt.size * 4.6f, pt.size * 4.6f);
+                g.setColour (juce::Colours::white.withAlpha (pt.alpha));
+                g.fillEllipse (pt.x - pt.size * 0.5f, pt.y - pt.size * 0.5f, pt.size, pt.size);
+            }
+        };
+
+        drawParticles (backPts);
+
+        {
+            juce::Graphics::ScopedSaveState state (g);
+            juce::Path sphereClip;
+            sphereClip.addEllipse (orbCenter.x - orbRadius, orbCenter.y - orbRadius,
+                                   orbRadius * 2.0f, orbRadius * 2.0f);
+            g.reduceClipRegion (sphereClip);
+
+            float lightX = orbCenter.x - orbRadius * (0.34f - mouseX * 0.14f);
+            float lightY = orbCenter.y - orbRadius * (0.36f - mouseY * 0.14f);
+            juce::ColourGradient sphereBase (
+                primaryCol.withMultipliedBrightness (0.48f + 0.12f * clickPulse), lightX, lightY,
+                juce::Colour (0xff06080d), orbCenter.x + orbRadius * 0.95f, orbCenter.y + orbRadius * 0.95f, true);
+            g.setGradientFill (sphereBase);
+            g.fillPath (sphereClip);
+
+            for (const auto& b : blobs)
+            {
+                float bx3 = std::cos (b.phi) * std::cos (b.theta);
+                float by3 = std::sin (b.phi);
+                float bz3 = std::cos (b.phi) * std::sin (b.theta);
+
+                float bx = orbCenter.x + (bx3 + mouseX * 0.12f) * (orbRadius * b.distFactor);
+                float by = orbCenter.y + (by3 + mouseY * 0.12f) * (orbRadius * b.distFactor);
+                float depthScale = 0.82f + 0.28f * (bz3 * 0.5f + 0.5f);
+                float br = orbRadius * b.sizeFactor * depthScale * (0.92f + 0.12f * breath);
+
+                auto blobCol = juce::Colour::fromHSV (
+                    std::fmod (currentHue + b.hueOffset, 1.0f), 0.52f, 1.0f, 0.62f * depthScale);
+
+                juce::ColourGradient blobGrad (
+                    blobCol, bx, by,
+                    blobCol.withAlpha (0.0f), bx + br, by, true);
+                g.setGradientFill (blobGrad);
+                g.fillEllipse (bx - br, by - br, br * 2.0f, br * 2.0f);
+            }
+
+            for (int ringIdx = 0; ringIdx < 2; ++ringIdx)
+            {
+                float tilt = (ringIdx == 0 ? 0.42f : -0.58f) + 0.18f * std::sin (timePhase * 0.45f + ringIdx);
+                float rot  = timePhase * (ringIdx == 0 ? 0.35f : -0.28f) + mouseX * 0.35f;
+                float rW   = orbRadius * (0.76f + 0.04f * breath);
+                float rH   = orbRadius * std::max (0.16f, std::abs (std::sin (tilt)) * 0.62f);
+
+                juce::Path ring;
+                ring.addEllipse (-rW, -rH, rW * 2.0f, rH * 2.0f);
+                ring.applyTransform (juce::AffineTransform::rotation (rot).translated (orbCenter.x, orbCenter.y));
+
+                g.setColour (secondaryCol.withAlpha (0.24f + 0.10f * breath + 0.15f * clickPulse));
+                g.strokePath (ring, juce::PathStrokeType (1.8f));
+            }
+
+            float coreR = orbRadius * (0.48f + 0.06f * breath + 0.12f * clickPulse);
+            juce::ColourGradient coreGrad (
+                juce::Colours::white.withAlpha (0.72f + 0.18f * clickPulse),
+                orbCenter.x - orbRadius * 0.06f, orbCenter.y - orbRadius * 0.08f,
+                juce::Colours::white.withAlpha (0.0f), orbCenter.x + coreR, orbCenter.y, true);
+            g.setGradientFill (coreGrad);
+            g.fillEllipse (orbCenter.x - coreR, orbCenter.y - coreR, coreR * 2.0f, coreR * 2.0f);
+
+            float bounceR = orbRadius * 0.55f;
+            float bx = orbCenter.x + orbRadius * 0.45f;
+            float by = orbCenter.y + orbRadius * 0.48f;
+            juce::ColourGradient bounceGrad (
+                secondaryCol.withAlpha (0.45f), bx, by,
+                secondaryCol.withAlpha (0.0f), bx - bounceR, by - bounceR, true);
+            g.setGradientFill (bounceGrad);
+            g.fillEllipse (bx - bounceR, by - bounceR, bounceR * 2.0f, bounceR * 2.0f);
+
+            float specW = orbRadius * 0.44f;
+            float specH = orbRadius * 0.22f;
+            float specX = orbCenter.x - orbRadius * (0.36f - mouseX * 0.08f);
+            float specY = orbCenter.y - orbRadius * (0.40f - mouseY * 0.08f);
+            juce::Path spec;
+            spec.addEllipse (-specW * 0.5f, -specH * 0.5f, specW, specH);
+            spec.applyTransform (juce::AffineTransform::rotation (-0.65f).translated (specX, specY));
+            g.setColour (juce::Colours::white.withAlpha (0.
