@@ -28,13 +28,12 @@ public:
         using B = juce::AudioParameterBool;
         using C = juce::AudioParameterChoice;
 
-        juce::StringArray soundNames {
-            ru ("Поющая чаша"),
-            ru ("Хрустальный звон"),
-            ru ("Дзен-колокол"),
-            ru ("Глубокий гонг"),
-            ru ("Классический писк")
-        };
+        juce::StringArray soundNames;
+        soundNames.add (ru ("Поющая чаша"));
+        soundNames.add (ru ("Хрустальный звон"));
+        soundNames.add (ru ("Дзен-колокол"));
+        soundNames.add (ru ("Глубокий гонг"));
+        soundNames.add (ru ("Классический писк"));
 
         return { std::make_unique<I> (juce::ParameterID { "h", 1 }, "Hours", 0, 23, 0),
                  std::make_unique<I> (juce::ParameterID { "m", 1 }, "Minutes", 0, 59, 5),
@@ -135,7 +134,7 @@ public:
 
                 switch (activeSoundType)
                 {
-                    case 0: // Поющая чаша (Tibetan Bowl)
+                    case 0: // Поющая чаша
                     {
                         double env = std::min (1.0, t / 0.045) * std::exp (-t * 0.95);
                         double s = 0.55 * std::sin (twoPi * 220.0 * t)
@@ -145,7 +144,7 @@ public:
                         sample = (float) (0.28 * env * s);
                         break;
                     }
-                    case 1: // Хрустальный звон (Crystal Chime)
+                    case 1: // Хрустальный звон
                     {
                         auto note = [&] (double start, double freq) -> double
                         {
@@ -159,7 +158,7 @@ public:
                         sample = (float) (0.22 * s);
                         break;
                     }
-                    case 2: // Дзен-колокол (Zen Bell)
+                    case 2: // Дзен-колокол
                     {
                         double env = std::min (1.0, t / 0.015) * std::exp (-t * 1.05);
                         double s = 0.60 * std::sin (twoPi * 330.0 * t)
@@ -169,7 +168,7 @@ public:
                         sample = (float) (0.27 * env * s);
                         break;
                     }
-                    case 3: // Глубокий гонг (Deep Gong)
+                    case 3: // Глубокий гонг
                     {
                         double env = std::min (1.0, t / 0.16) * std::exp (-t * 0.72);
                         double s = 0.55 * std::sin (twoPi * 110.0 * t)
@@ -179,7 +178,7 @@ public:
                         sample = (float) (0.30 * env * s);
                         break;
                     }
-                    default: // Классический писк (Classic Beep)
+                    default: // Классический писк
                     {
                         double cyc = std::fmod (t, 0.5);
                         double gate = 0.0;
@@ -312,7 +311,6 @@ public:
         g.setColour (juce::Colours::white.withAlpha (box.isMouseOver() ? 0.42f : 0.20f));
         g.drawRoundedRectangle (b, r, 1.0f);
 
-        // Стрелка вниз
         juce::Path arrow;
         float ax = width - 16.0f;
         float ay = height * 0.5f - 2.0f;
@@ -363,7 +361,6 @@ public:
 
         auto& rng = juce::Random::getSystemRandom();
 
-        // 6 внутренних 3D-сгустков света внутри стеклянной сферы
         for (int i = 0; i < 6; ++i)
         {
             OrbBlob b;
@@ -377,7 +374,6 @@ public:
             blobs.push_back (b);
         }
 
-        // 140 3D-частиц, летающих по объёмным орбитам вокруг сферы
         particles.reserve (140);
         for (int i = 0; i < 140; ++i)
         {
@@ -416,7 +412,7 @@ public:
             addAndMakeVisible (labels[i]);
         }
 
-        start.onClick = [this] { proc.toggle(); updateButtonText(); repaint(); };
+        start.onClick = [this] { triggerOrbToggle(); };
 
         reset.setButtonText (ru ("Сброс"));
         reset.onClick = [this]
@@ -451,7 +447,6 @@ public:
         syncAttach = std::make_unique<BA> (p.params, "sync", sync);
         beepAttach = std::make_unique<BA> (p.params, "beep", beep);
 
-        // Включаем свободное изменение размера окна мышью
         setResizable (true, true);
         setResizeLimits (340, 490, 960, 1100);
         setSize (400, 580);
@@ -473,349 +468,23 @@ public:
             targetMouseX = std::clamp ((e.position.x / b.getWidth()) * 2.0f - 1.0f, -1.0f, 1.0f);
             targetMouseY = std::clamp ((e.position.y / b.getHeight()) * 2.0f - 1.0f, -1.0f, 1.0f);
         }
-    }
 
-    void mouseExit (const juce::MouseEvent&) override
-    {
-        targetMouseX = 0.0f;
-        targetMouseY = 0.0f;
-    }
+        juce::Point<float> orbCenter;
+        float orbRadius = 0.0f;
+        getOrbGeometry (orbCenter, orbRadius);
 
-    void paint (juce::Graphics& g) override
-    {
-        auto bounds = getLocalBounds().toFloat();
-        float w = bounds.getWidth();
-        float h = bounds.getHeight();
-
-        // Адаптивная геометрия: верхняя часть под 3D-сферу, нижняя под управление
-        float controlsH = 228.0f;
-        float textAreaH = 82.0f;
-        float sphereAreaH = std::max (140.0f, h - controlsH - textAreaH);
-
-        auto orbCenter = juce::Point<float> (w * 0.5f, sphereAreaH * 0.52f);
-        float orbRadius = std::clamp (std::min (w * 0.24f, sphereAreaH * 0.36f), 54.0f, 175.0f);
-
-        bool isRunning = proc.running.load();
-        double rem = std::max (0.0, proc.left.load());
-        double dur = std::max (1.0, proc.duration());
-        float progress = static_cast<float> (std::clamp (rem / dur, 0.0, 1.0));
-
-        // Медленное медитативное "дыхание" (~0.18 Гц) и плавный сдвиг палитры
-        float breath = 0.5f + 0.5f * std::sin (timePhase * 0.75f);
-        float currentHue = std::fmod (baseHue, 1.0f);
-
-        auto primaryCol   = juce::Colour::fromHSV (currentHue, 0.54f, 0.96f, 1.0f);
-        auto secondaryCol = juce::Colour::fromHSV (std::fmod (currentHue + 0.14f, 1.0f), 0.48f, 1.0f, 1.0f);
-        lnf.accent = primaryCol;
-
-        // 1. Глубокий атмосферный фон
-        juce::ColourGradient bgGrad (
-            primaryCol.withMultipliedBrightness (0.24f + 0.04f * breath),
-            orbCenter.x + mouseX * 16.0f, orbCenter.y + mouseY * 12.0f,
-            juce::Colour (0xff07080b), orbCenter.x, h, true);
-        g.setGradientFill (bgGrad);
-        g.fillAll();
-
-        // 2. Внешнее объёмное свечение (аура)
-        float auraR = orbRadius * (1.85f + 0.12f * breath);
-        juce::ColourGradient auraGrad (
-            primaryCol.withAlpha (0.30f + 0.09f * breath), orbCenter.x, orbCenter.y,
-            primaryCol.withAlpha (0.0f), orbCenter.x + auraR, orbCenter.y, true);
-        g.setGradientFill (auraGrad);
-        g.fillEllipse (orbCenter.x - auraR, orbCenter.y - auraR, auraR * 2.0f, auraR * 2.0f);
-
-        // Проекция 3D-частиц с разделением на "задние" (за сферой) и "передние" (перед сферой)
-        struct ProjectedPt { float x, y, z, size, alpha; juce::Colour col; };
-        std::vector<ProjectedPt> backPts, frontPts;
-        backPts.reserve (particles.size() / 2 + 8);
-        frontPts.reserve (particles.size() / 2 + 8);
-
-        float camYaw   = mouseX * 0.28f;
-        float camPitch = mouseY * 0.22f;
-        float cosY = std::cos (camYaw),   sinY = std::sin (camYaw);
-        float cosP = std::cos (camPitch), sinP = std::sin (camPitch);
-
-        for (const auto& pt : particles)
+        bool over = e.position.getDistanceFrom (orbCenter) <= orbRadius * 1.06f;
+        if (over != isHoveringOrb)
         {
-            float r = orbRadius * (pt.radiusMult + 0.05f * breath);
-            float x0 = r * std::cos (pt.phi) * std::cos (pt.theta);
-            float y0 = r * std::sin (pt.phi);
-            float z0 = r * std::cos (pt.phi) * std::sin (pt.theta);
-
-            // Наклон индивидуальной орбиты
-            float cy = std::cos (pt.orbitTiltX), sy = std::sin (pt.orbitTiltX);
-            float y1 = y0 * cy - z0 * sy;
-            float z1 = y0 * sy + z0 * cy;
-
-            // Лёгкий 3D-поворот от положения курсора
-            float x2 = x0 * cosY + z1 * sinY;
-            float z2 = -x0 * sinY + z1 * cosY;
-            float y2 = y1 * cosP - z2 * sinP;
-            float z3 = y1 * sinP + z2 * cosP;
-
-            float persp = (orbRadius * 4.2f) / (orbRadius * 4.2f - z3);
-            float sx = orbCenter.x + x2 * persp;
-            float sy2 = orbCenter.y + y2 * persp;
-
-            float depthNorm = std::clamp ((z3 / (orbRadius * 2.0f)) * 0.5f + 0.5f, 0.0f, 1.0f);
-            float twinkle = 0.45f + 0.55f * (0.5f + 0.5f * std::sin (pt.twinklePh));
-            float alpha = (0.12f + 0.62f * depthNorm) * twinkle;
-            float sz = pt.size * persp * (0.65f + 0.55f * depthNorm);
-
-            auto col = juce::Colour::fromHSV (
-                std::fmod (currentHue + pt.hueOffset + 1.0f, 1.0f), 0.42f, 1.0f, 1.0f);
-
-            ProjectedPt proj { sx, sy2, z3, sz, alpha, col };
-            if (z3 < 0.0f) backPts.push_back (proj);
-            else           frontPts.push_back (proj);
-        }
-
-        auto drawParticles = [&] (const std::vector<ProjectedPt>& list)
-        {
-            for (const auto& pt : list)
-            {
-                g.setColour (pt.col.withAlpha (pt.alpha * 0.30f));
-                g.fillEllipse (pt.x - pt.size * 2.3f, pt.y - pt.size * 2.3f, pt.size * 4.6f, pt.size * 4.6f);
-                g.setColour (juce::Colours::white.withAlpha (pt.alpha));
-                g.fillEllipse (pt.x - pt.size * 0.5f, pt.y - pt.size * 0.5f, pt.size, pt.size);
-            }
-        };
-
-        // 3. Задние 3D-частицы (пролетают ЗА сферой)
-        drawParticles (backPts);
-
-        // 4. Сама 3D-стеклянная сфера
-        {
-            juce::Graphics::ScopedSaveState state (g);
-            juce::Path sphereClip;
-            sphereClip.addEllipse (orbCenter.x - orbRadius, orbCenter.y - orbRadius,
-                                   orbRadius * 2.0f, orbRadius * 2.0f);
-            g.reduceClipRegion (sphereClip);
-
-            // 3D-база со сферическим объёмом (свет сверху-слева, глубокая тень снизу-справа)
-            float lightX = orbCenter.x - orbRadius * (0.34f - mouseX * 0.14f);
-            float lightY = orbCenter.y - orbRadius * (0.36f - mouseY * 0.14f);
-            juce::ColourGradient sphereBase (
-                primaryCol.withMultipliedBrightness (0.48f), lightX, lightY,
-                juce::Colour (0xff06080d), orbCenter.x + orbRadius * 0.95f, orbCenter.y + orbRadius * 0.95f, true);
-            g.setGradientFill (sphereBase);
-            g.fillPath (sphereClip);
-
-            // Внутренние 3D-сгустки жидкого света
-            for (const auto& b : blobs)
-            {
-                float bx3 = std::cos (b.phi) * std::cos (b.theta);
-                float by3 = std::sin (b.phi);
-                float bz3 = std::cos (b.phi) * std::sin (b.theta);
-
-                float bx = orbCenter.x + (bx3 + mouseX * 0.12f) * (orbRadius * b.distFactor);
-                float by = orbCenter.y + (by3 + mouseY * 0.12f) * (orbRadius * b.distFactor);
-                float depthScale = 0.82f + 0.28f * (bz3 * 0.5f + 0.5f);
-                float br = orbRadius * b.sizeFactor * depthScale * (0.92f + 0.12f * breath);
-
-                auto blobCol = juce::Colour::fromHSV (
-                    std::fmod (currentHue + b.hueOffset, 1.0f), 0.52f, 1.0f, 0.62f * depthScale);
-
-                juce::ColourGradient blobGrad (
-                    blobCol, bx, by,
-                    blobCol.withAlpha (0.0f), bx + br, by, true);
-                g.setGradientFill (blobGrad);
-                g.fillEllipse (bx - br, by - br, br * 2.0f, br * 2.0f);
-            }
-
-            // Внутренние вращающиеся 3D-кольца энергии (эффект объёма)
-            for (int ringIdx = 0; ringIdx < 2; ++ringIdx)
-            {
-                float tilt = (ringIdx == 0 ? 0.42f : -0.58f) + 0.18f * std::sin (timePhase * 0.45f + ringIdx);
-                float rot  = timePhase * (ringIdx == 0 ? 0.35f : -0.28f) + mouseX * 0.35f;
-                float rW   = orbRadius * (0.76f + 0.04f * breath);
-                float rH   = orbRadius * std::max (0.16f, std::abs (std::sin (tilt)) * 0.62f);
-
-                juce::Path ring;
-                ring.addEllipse (-rW, -rH, rW * 2.0f, rH * 2.0f);
-                ring.applyTransform (juce::AffineTransform::rotation (rot).translated (orbCenter.x, orbCenter.y));
-
-                g.setColour (secondaryCol.withAlpha (0.24f + 0.10f * breath));
-                g.strokePath (ring, juce::PathStrokeType (1.8f));
-            }
-
-            // Светящееся ядро внутри сферы
-            float coreR = orbRadius * (0.48f + 0.06f * breath);
-            juce::ColourGradient coreGrad (
-                juce::Colours::white.withAlpha (0.72f), orbCenter.x - orbRadius * 0.06f, orbCenter.y - orbRadius * 0.08f,
-                juce::Colours::white.withAlpha (0.0f), orbCenter.x + coreR, orbCenter.y, true);
-            g.setGradientFill (coreGrad);
-            g.fillEllipse (orbCenter.x - coreR, orbCenter.y - coreR, coreR * 2.0f, coreR * 2.0f);
-
-            // Подповерхностный рефлекс снизу-справа (даёт ощущение стеклянного шара)
-            float bounceR = orbRadius * 0.55f;
-            float bx = orbCenter.x + orbRadius * 0.45f;
-            float by = orbCenter.y + orbRadius * 0.48f;
-            juce::ColourGradient bounceGrad (
-                secondaryCol.withAlpha (0.45f), bx, by,
-                secondaryCol.withAlpha (0.0f), bx - bounceR, by - bounceR, true);
-            g.setGradientFill (bounceGrad);
-            g.fillEllipse (bx - bounceR, by - bounceR, bounceR * 2.0f, bounceR * 2.0f);
-
-            // Мягкий верхний стеклянный блик (specular)
-            float specW = orbRadius * 0.44f;
-            float specH = orbRadius * 0.22f;
-            juce::Path spec;
-            spec.addEllipse (-specW * 0.5f, -specH * 0.5f, specW, specH);
-            spec.applyTransform (juce::AffineTransform::rotation (-0.65f)
-                                     .translated (orbCenter.x - orbRadius * (0.36f - mouseX * 0.08f),
-                                                  orbCenter.y - orbRadius * (0.40f - mouseY * 0.08f)));
-            g.setColour (juce::Colours::white.withAlpha (0.34f));
-            g.fillPath (spec);
-
-            // Внутренняя тень по краю (эффект Френеля для 3D-кривизны)
-            juce::ColourGradient fresnel (
-                juce::Colours::transparentBlack, orbCenter.x, orbCenter.y,
-                primaryCol.withAlpha (0.42f), orbCenter.x + orbRadius, orbCenter.y, true);
-            fresnel.addColour (0.76, juce::Colours::transparentBlack);
-            g.setGradientFill (fresnel);
-            g.fillPath (sphereClip);
-        }
-
-        // 5. Тонкий стеклянный ободок, резкий блик и дуга прогресса
-        g.setColour (juce::Colours::white.withAlpha (0.32f + 0.35f * resetFlash));
-        g.drawEllipse (orbCenter.x - orbRadius, orbCenter.y - orbRadius,
-                       orbRadius * 2.0f, orbRadius * 2.0f, 1.3f);
-
-        juce::Path rimHighlight;
-        rimHighlight.addCentredArc (orbCenter.x, orbCenter.y, orbRadius - 1.5f, orbRadius - 1.5f,
-                                    0.0f, -1.05f, 0.25f, true);
-        g.setColour (juce::Colours::white.withAlpha (0.85f));
-        g.strokePath (rimHighlight, juce::PathStrokeType (2.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-
-        if (progress > 0.001f)
-        {
-            juce::Path progArc;
-            progArc.addCentredArc (orbCenter.x, orbCenter.y, orbRadius + 8.0f, orbRadius + 8.0f,
-                                   0.0f, 0.0f, juce::MathConstants<float>::twoPi * progress, true);
-            g.setColour (primaryCol.withAlpha (isRunning ? 0.80f : 0.38f));
-            g.strokePath (progArc, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        }
-
-        // 6. Передние 3D-частицы (пролетают ПЕРЕД сферой!)
-        drawParticles (frontPts);
-
-        // 7. Текст DURATION, время и декоративная дуговая шкала
-        int t = std::max (0, (int) std::ceil (rem - 0.001));
-        auto timeText = (t >= 3600)
-            ? juce::String::formatted ("%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
-            : juce::String::formatted ("%02d:%02d", (t / 60) % 60, t % 60);
-
-        float textTop = sphereAreaH + 2.0f;
-        float fontScale = std::clamp (w / 400.0f, 0.92f, 1.35f);
-
-        g.setColour (juce::Colours::white.withAlpha (0.45f));
-        g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::plain)).withExtraKerningFactor (0.18f));
-        g.drawText ("DURATION", 0, (int) textTop, (int) w, 16, juce::Justification::centred);
-
-        g.setColour (t <= 10 && isRunning ? juce::Colour (0xffff7b54) : juce::Colours::white.withAlpha (0.95f));
-        g.setFont (juce::Font (juce::FontOptions (36.0f * fontScale, juce::Font::plain)).withExtraKerningFactor (0.04f));
-        g.drawText (timeText, 0, (int) (textTop + 14.0f), (int) w, (int) (44.0f * fontScale), juce::Justification::centred);
-
-        float dialY = textTop + 56.0f * fontScale;
-        float dialRadius = std::max (160.0f, w * 0.48f);
-        auto dialCenter = juce::Point<float> (w * 0.5f, dialY + dialRadius);
-        int halfTicks = 10;
-        for (int i = -halfTicks; i <= halfTicks; ++i)
-        {
-            float angle = -juce::MathConstants<float>::halfPi + i * 0.068f;
-            bool isCenter = (i == 0);
-            float innerR = dialRadius - (isCenter ? 13.0f : 7.5f);
-            float outerR = dialRadius;
-
-            float x1 = dialCenter.x + std::cos (angle) * innerR;
-            float y1 = dialCenter.y + std::sin (angle) * innerR;
-            float x2 = dialCenter.x + std::cos (angle) * outerR;
-            float y2 = dialCenter.y + std::sin (angle) * outerR;
-
-            float fade = 1.0f - (std::abs (i) / (float) (halfTicks + 1));
-            g.setColour (juce::Colours::white.withAlpha (isCenter ? 0.85f : 0.34f * fade));
-            g.drawLine (x1, y1, x2, y2, isCenter ? 1.8f : 1.1f);
+            isHoveringOrb = over;
+            setMouseCursor (over ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
         }
     }
 
-    void resized() override
+    void mouseDown (const juce::MouseEvent& e) override
     {
-        int w = getWidth();
-        int h = getHeight();
+        juce::Point<float> orbCenter;
+        float orbRadius = 0.0f;
+        getOrbGeometry (orbCenter, orbRadius);
 
-        int ctrlW = std::min (w - 44, 420);
-        int startX = (w - ctrlW) / 2;
-        int bottomY = h - 18;
-
-        // Строка 4: чекбоксы
-        int toggleY = bottomY - 26;
-        int halfW = (ctrlW - 12) / 2;
-        sync.setBounds (startX, toggleY, halfW, 24);
-        beep.setBounds (startX + halfW + 12, toggleY, halfW, 24);
-
-        // Строка 3: выбор звука + кнопка Тест
-        int soundY = toggleY - 38;
-        int testW = 68;
-        soundBox.setBounds (startX, soundY, ctrlW - testW - 10, 30);
-        testSound.setBounds (startX + ctrlW - testW, soundY, testW, 30);
-
-        // Строка 2: Старт / Сброс
-        int btnY = soundY - 46;
-        start.setBounds (startX, btnY, halfW, 36);
-        reset.setBounds (startX + halfW + 12, btnY, halfW, 36);
-
-        // Строка 1: слайдеры Ч/М/С
-        int sliderY = btnY - 62;
-        int labelY  = sliderY - 18;
-        int gap = 12;
-        int colW = (ctrlW - gap * 2) / 3;
-
-        for (int i = 0; i < 3; ++i)
-        {
-            int x = startX + i * (colW + gap);
-            labels[i].setBounds (x, labelY, colW, 16);
-            sliders[i].setBounds (x, sliderY, colW, 52);
-        }
-    }
-
-private:
-    using SA = juce::AudioProcessorValueTreeState::SliderAttachment;
-    using BA = juce::AudioProcessorValueTreeState::ButtonAttachment;
-    using CA = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
-
-    struct OrbBlob
-    {
-        float theta, phi, speedTheta, speedPhi, distFactor, sizeFactor, hueOffset;
-    };
-
-    struct Particle3D
-    {
-        float theta, phi, orbitTiltX, orbitTiltZ, radiusMult, speed, twinklePh, twinkleSpd, size, hueOffset;
-    };
-
-    void updateButtonText()
-    {
-        start.setButtonText (ru (proc.running.load() ? "Пауза" : "Старт"));
-    }
-
-    void timerCallback() override
-    {
-        float mult = proc.running.load() ? 1.0f : 0.38f;
-        timePhase += 0.022f * mult;
-        baseHue   += 0.00038f * mult;
-
-        mouseX += (targetMouseX - mouseX) * 0.06f;
-        mouseY += (targetMouseY - mouseY) * 0.06f;
-        if (resetFlash > 0.001f) resetFlash *= 0.88f;
-
-        for (auto& b : blobs)
-        {
-            b.theta += b.speedTheta * mult;
-            b.phi   += b.speedPhi * mult;
-        }
-
-        for (auto& pt : particles)
-        {
-            pt.theta     += pt.speed * mult;
-            pt.twinklePh += pt.twinkleSpd * (
+        if (e.position.getDistanceFrom (orbCenter) <= orbRadius * 1.0
