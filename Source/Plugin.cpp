@@ -681,4 +681,222 @@ public:
             juce::Path spec;
             spec.addEllipse (-specW * 0.5f, -specH * 0.5f, specW, specH);
             spec.applyTransform (juce::AffineTransform::rotation (-0.65f).translated (specX, specY));
-            g.setColour (juce::Colours::white.withAlpha (0.
+            g.setColour (juce::Colours::white.withAlpha (0.34f));
+            g.fillPath (spec);
+
+            juce::ColourGradient fresnel (
+                juce::Colours::transparentBlack, orbCenter.x, orbCenter.y,
+                primaryCol.withAlpha (0.42f + 0.15f * hoverAmount), orbCenter.x + orbRadius, orbCenter.y, true);
+            fresnel.addColour (0.76, juce::Colours::transparentBlack);
+            g.setGradientFill (fresnel);
+            g.fillPath (sphereClip);
+        }
+
+        g.setColour (juce::Colours::white.withAlpha (0.32f + 0.35f * resetFlash + 0.18f * hoverAmount));
+        g.drawEllipse (orbCenter.x - orbRadius, orbCenter.y - orbRadius,
+                       orbRadius * 2.0f, orbRadius * 2.0f, 1.3f);
+
+        juce::Path rimHighlight;
+        rimHighlight.addCentredArc (orbCenter.x, orbCenter.y, orbRadius - 1.5f, orbRadius - 1.5f,
+                                    0.0f, -1.05f, 0.25f, true);
+        g.setColour (juce::Colours::white.withAlpha (0.85f));
+        g.strokePath (rimHighlight, juce::PathStrokeType (2.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+
+        if (progress > 0.001f)
+        {
+            juce::Path progArc;
+            progArc.addCentredArc (orbCenter.x, orbCenter.y, orbRadius + 8.0f, orbRadius + 8.0f,
+                                   0.0f, 0.0f, juce::MathConstants<float>::twoPi * progress, true);
+            g.setColour (primaryCol.withAlpha (isRunning ? 0.80f : 0.38f));
+            g.strokePath (progArc, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        }
+
+        drawParticles (frontPts);
+
+        int t = std::max (0, (int) std::ceil (rem - 0.001));
+        auto timeText = (t >= 3600)
+            ? juce::String::formatted ("%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
+            : juce::String::formatted ("%02d:%02d", (t / 60) % 60, t % 60);
+
+        float textTop = sphereAreaH + 2.0f;
+        float fontScale = std::clamp (w / 400.0f, 0.92f, 1.35f);
+
+        g.setColour (juce::Colours::white.withAlpha (0.45f));
+        g.setFont (juce::Font (juce::FontOptions (11.0f, juce::Font::plain)).withExtraKerningFactor (0.18f));
+        g.drawText ("DURATION", 0, (int) textTop, (int) w, 16, juce::Justification::centred);
+
+        g.setColour (t <= 10 && isRunning ? juce::Colour (0xffff7b54) : juce::Colours::white.withAlpha (0.95f));
+        g.setFont (juce::Font (juce::FontOptions (36.0f * fontScale, juce::Font::plain)).withExtraKerningFactor (0.04f));
+        g.drawText (timeText, 0, (int) (textTop + 14.0f), (int) w, (int) (44.0f * fontScale), juce::Justification::centred);
+
+        float dialY = textTop + 56.0f * fontScale;
+        float dialRadius = std::max (160.0f, w * 0.48f);
+        auto dialCenter = juce::Point<float> (w * 0.5f, dialY + dialRadius);
+        int halfTicks = 10;
+        for (int i = -halfTicks; i <= halfTicks; ++i)
+        {
+            float angle = -juce::MathConstants<float>::halfPi + i * 0.068f;
+            bool isCenter = (i == 0);
+            float innerR = dialRadius - (isCenter ? 13.0f : 7.5f);
+            float outerR = dialRadius;
+
+            float x1 = dialCenter.x + std::cos (angle) * innerR;
+            float y1 = dialCenter.y + std::sin (angle) * innerR;
+            float x2 = dialCenter.x + std::cos (angle) * outerR;
+            float y2 = dialCenter.y + std::sin (angle) * outerR;
+
+            float fade = 1.0f - (std::abs (i) / (float) (halfTicks + 1));
+            g.setColour (juce::Colours::white.withAlpha (isCenter ? 0.85f : 0.34f * fade));
+            g.drawLine (x1, y1, x2, y2, isCenter ? 1.8f : 1.1f);
+        }
+    }
+
+    void resized() override
+    {
+        int w = getWidth();
+        int h = getHeight();
+
+        int ctrlW = std::min (w - 44, 420);
+        int startX = (w - ctrlW) / 2;
+        int bottomY = h - 18;
+
+        int toggleY = bottomY - 26;
+        int halfW = (ctrlW - 12) / 2;
+        sync.setBounds (startX, toggleY, halfW, 24);
+        beep.setBounds (startX + halfW + 12, toggleY, halfW, 24);
+
+        int soundY = toggleY - 38;
+        int testW = 68;
+        soundBox.setBounds (startX, soundY, ctrlW - testW - 10, 30);
+        testSound.setBounds (startX + ctrlW - testW, soundY, testW, 30);
+
+        int btnY = soundY - 46;
+        start.setBounds (startX, btnY, halfW, 36);
+        reset.setBounds (startX + halfW + 12, btnY, halfW, 36);
+
+        int sliderY = btnY - 62;
+        int labelY  = sliderY - 18;
+        int gap = 12;
+        int colW = (ctrlW - gap * 2) / 3;
+
+        for (int i = 0; i < 3; ++i)
+        {
+            int x = startX + i * (colW + gap);
+            labels[i].setBounds (x, labelY, colW, 16);
+            sliders[i].setBounds (x, sliderY, colW, 52);
+        }
+    }
+
+private:
+    using SA = juce::AudioProcessorValueTreeState::SliderAttachment;
+    using BA = juce::AudioProcessorValueTreeState::ButtonAttachment;
+    using CA = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
+
+    struct OrbBlob
+    {
+        float theta, phi, speedTheta, speedPhi, distFactor, sizeFactor, hueOffset;
+    };
+
+    struct Particle3D
+    {
+        float theta, phi, orbitTiltX, orbitTiltZ, radiusMult, speed, twinklePh, twinkleSpd, size, hueOffset;
+    };
+
+    struct ProjectedPt
+    {
+        float x, y, z, size, alpha;
+        juce::Colour col;
+    };
+
+    void getOrbGeometry (juce::Point<float>& center, float& radius) const
+    {
+        float w = (float) getWidth();
+        float h = (float) getHeight();
+        float sphereAreaH = std::max (140.0f, h - 228.0f - 82.0f);
+        center = { w * 0.5f, sphereAreaH * 0.52f };
+        radius = std::clamp (std::min (w * 0.24f, sphereAreaH * 0.36f), 54.0f, 175.0f);
+    }
+
+    void triggerOrbToggle()
+    {
+        proc.toggle();
+        clickPulse = 1.0f;
+        rippleActive = true;
+        rippleProgress = 0.0f;
+        updateButtonText();
+        repaint();
+    }
+
+    void updateButtonText()
+    {
+        start.setButtonText (ru (proc.running.load() ? "Пауза" : "Старт"));
+    }
+
+    void timerCallback() override
+    {
+        float mult = proc.running.load() ? 1.0f : 0.38f;
+        timePhase += 0.022f * mult;
+        baseHue   += 0.00038f * mult;
+
+        mouseX += (targetMouseX - mouseX) * 0.06f;
+        mouseY += (targetMouseY - mouseY) * 0.06f;
+        hoverAmount += ((isHoveringOrb ? 1.0f : 0.0f) - hoverAmount) * 0.10f;
+
+        if (clickPulse > 0.001f) clickPulse *= 0.90f;
+        if (resetFlash > 0.001f) resetFlash *= 0.88f;
+
+        if (rippleActive)
+        {
+            rippleProgress += 0.024f;
+            if (rippleProgress >= 1.0f)
+            {
+                rippleActive = false;
+                rippleProgress = 0.0f;
+            }
+        }
+
+        for (auto& b : blobs)
+        {
+            b.theta += b.speedTheta * mult;
+            b.phi   += b.speedPhi * mult;
+        }
+
+        for (auto& pt : particles)
+        {
+            pt.theta     += pt.speed * mult;
+            pt.twinklePh += pt.twinkleSpd * (0.6f + 0.4f * mult);
+        }
+
+        updateButtonText();
+        repaint();
+    }
+
+    TimerProcessor& proc;
+    AyawaLookAndFeel lnf;
+    std::vector<OrbBlob> blobs;
+    std::vector<Particle3D> particles;
+
+    float timePhase = 0.0f;
+    float baseHue   = 0.13f;
+    float mouseX = 0.0f, mouseY = 0.0f;
+    float targetMouseX = 0.0f, targetMouseY = 0.0f;
+    float resetFlash = 0.0f;
+    float clickPulse = 0.0f;
+    float hoverAmount = 0.0f;
+    bool isHoveringOrb = false;
+    bool rippleActive = false;
+    float rippleProgress = 0.0f;
+
+    juce::Slider sliders[3];
+    juce::Label labels[3];
+    juce::TextButton start, reset, testSound;
+    juce::ComboBox soundBox;
+    juce::ToggleButton sync, beep;
+    std::unique_ptr<SA> attach[3];
+    std::unique_ptr<BA> syncAttach, beepAttach;
+    std::unique_ptr<CA> soundAttach;
+};
+
+juce::AudioProcessorEditor* TimerProcessor::createEditor() { return new TimerEditor (*this); }
+
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new TimerProcessor(); }
