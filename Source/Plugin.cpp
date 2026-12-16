@@ -43,6 +43,7 @@ public:
                  std::make_unique<I> (juce::ParameterID { "s", 1 }, "Seconds", 0, 59, 0),
                  std::make_unique<B> (juce::ParameterID { "sync", 1 }, "Sync with play", false),
                  std::make_unique<B> (juce::ParameterID { "beep", 1 }, "Beep", true),
+                 std::make_unique<B> (juce::ParameterID { "top", 1 }, "Always on top", false),
                  std::make_unique<C> (juce::ParameterID { "sound", 1 }, "Sound", soundNames, 0) };
     }
 
@@ -142,7 +143,6 @@ public:
                 {
                     case 0: // Лопающийся пузырь + победные фанфары
                     {
-                        // 1. Хлопок пузыря (0.00 - 0.14 сек)
                         double popEnv = std::min (1.0, t / 0.0025) * std::exp (-t * 42.0);
                         double freq = 175.0 + 1150.0 * (1.0 - std::exp (-t * 58.0));
                         popPhase += twoPi * freq / rate;
@@ -152,7 +152,6 @@ public:
                         double white = ((double) (noiseState >> 8) / 8388608.0) - 1.0;
                         double burstEnv = (t < 0.045) ? std::exp (-std::pow ((t - 0.009) / 0.008, 2.0)) : 0.0;
 
-                        // 2. Победные фанфары (C5 -> E5 -> G5 -> финальный аккорд C6)
                         auto hornNote = [&] (double start, double dur, double f, double gain) -> double
                         {
                             if (t < start) return 0.0;
@@ -168,17 +167,17 @@ public:
                             return gain * env * br;
                         };
 
-                        double fanfare = hornNote (0.12, 0.12, 523.25, 0.22)  // C5
-                                       + hornNote (0.25, 0.12, 659.25, 0.23)  // E5
-                                       + hornNote (0.38, 0.12, 783.99, 0.24)  // G5
-                                       + hornNote (0.52, 0.85, 1046.50, 0.26) // C6 (главная)
-                                       + hornNote (0.52, 0.85, 659.25, 0.14)  // E5 (аккорд)
-                                       + hornNote (0.52, 0.85, 783.99, 0.14); // G5 (аккорд)
+                        double fanfare = hornNote (0.12, 0.12, 523.25, 0.22)
+                                       + hornNote (0.25, 0.12, 659.25, 0.23)
+                                       + hornNote (0.38, 0.12, 783.99, 0.24)
+                                       + hornNote (0.52, 0.85, 1046.50, 0.26)
+                                       + hornNote (0.52, 0.85, 659.25, 0.14)
+                                       + hornNote (0.52, 0.85, 783.99, 0.14);
 
                         sample = (float) (0.34 * popEnv * popBody + 0.15 * burstEnv * white + fanfare);
                         break;
                     }
-                    case 1: // Поющая чаша
+                    case 1:
                     {
                         double env = std::min (1.0, t / 0.045) * std::exp (-t * 0.95);
                         double s = 0.55 * std::sin (twoPi * 220.0 * t)
@@ -188,7 +187,7 @@ public:
                         sample = (float) (0.28 * env * s);
                         break;
                     }
-                    case 2: // Хрустальный звон
+                    case 2:
                     {
                         auto note = [&] (double start, double freq) -> double
                         {
@@ -202,7 +201,7 @@ public:
                         sample = (float) (0.22 * s);
                         break;
                     }
-                    case 3: // Дзен-колокол
+                    case 3:
                     {
                         double env = std::min (1.0, t / 0.015) * std::exp (-t * 1.05);
                         double s = 0.60 * std::sin (twoPi * 330.0 * t)
@@ -212,7 +211,7 @@ public:
                         sample = (float) (0.27 * env * s);
                         break;
                     }
-                    case 4: // Глубокий гонг
+                    case 4:
                     {
                         double env = std::min (1.0, t / 0.16) * std::exp (-t * 0.72);
                         double s = 0.55 * std::sin (twoPi * 110.0 * t)
@@ -222,7 +221,7 @@ public:
                         sample = (float) (0.30 * env * s);
                         break;
                     }
-                    default: // Классический писк
+                    default:
                     {
                         double cyc = std::fmod (t, 0.5);
                         double gate = 0.0;
@@ -593,8 +592,8 @@ public:
         gear.closeSubPath();
 
         g.setColour (isOpen ? accent : juce::Colours::white.withAlpha (isHighlighted ? 0.95f : 0.72f));
-        g.strokePath (gear, juce::PathStrokeType (1.3f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.drawEllipse (c.x - rHole, c.y - rHole, rHole * 2.0f, rHole * 2.0f, 1.2f);
+        g.strokePath (gear, juce::PathStrokeType (1.25f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.drawEllipse (c.x - rHole, c.y - rHole, rHole * 2.0f, rHole * 2.0f, 1.15f);
     }
 
 private:
@@ -605,7 +604,8 @@ private:
 class SettingsOverlay : public juce::Component
 {
 public:
-    SettingsOverlay (TimerProcessor& p, std::function<void()> onResetClicked)
+    SettingsOverlay (TimerProcessor& p, std::function<void()> onResetClicked,
+                     std::function<void (bool)> onTopChanged)
     {
         soundLabel.setText (ru ("ЗВУК СИГНАЛА"), juce::dontSendNotification);
         soundLabel.setColour (juce::Label::textColourId, juce::Colours::white.withAlpha (0.48f));
@@ -629,10 +629,19 @@ public:
 
         syncToggle.setButtonText (ru ("Только при Play"));
         beepToggle.setButtonText (ru ("Сигнал в конце"));
+        topToggle.setButtonText (ru ("Поверх всех окон"));
+        topToggle.onClick = [this, cb = std::move (onTopChanged)]
+        {
+            if (cb) cb (topToggle.getToggleState());
+        };
+
         addAndMakeVisible (syncToggle);
         addAndMakeVisible (beepToggle);
+        addAndMakeVisible (topToggle);
+
         syncAttach = std::make_unique<BA> (p.params, "sync", syncToggle);
         beepAttach = std::make_unique<BA> (p.params, "beep", beepToggle);
+        topAttach  = std::make_unique<BA> (p.params, "top", topToggle);
 
         resetBtn.setButtonText (ru ("Сбросить таймер"));
         resetBtn.onClick = std::move (onResetClicked);
@@ -644,7 +653,7 @@ public:
     void paint (juce::Graphics& g) override
     {
         auto b = getLocalBounds().toFloat().reduced (1.0f);
-        g.setColour (juce::Colour (0xee101218));
+        g.setColour (juce::Colour (0xf0101218));
         g.fillRoundedRectangle (b, 12.0f);
 
         g.setColour (accent.withAlpha (0.28f));
@@ -657,17 +666,19 @@ public:
         soundLabel.setBounds (r.removeFromTop (13));
         r.removeFromTop (5);
 
-        auto soundRow = r.removeFromTop (25);
-        testBtn.setBounds (soundRow.removeFromRight (48));
+        auto soundRow = r.removeFromTop (24);
+        testBtn.setBounds (soundRow.removeFromRight (46));
         soundRow.removeFromRight (6);
         soundBox.setBounds (soundRow);
 
-        r.removeFromTop (9);
-        syncToggle.setBounds (r.removeFromTop (21));
+        r.removeFromTop (8);
+        syncToggle.setBounds (r.removeFromTop (20));
         r.removeFromTop (4);
-        beepToggle.setBounds (r.removeFromTop (21));
-        r.removeFromTop (9);
-        resetBtn.setBounds (r.removeFromTop (25));
+        beepToggle.setBounds (r.removeFromTop (20));
+        r.removeFromTop (4);
+        topToggle.setBounds (r.removeFromTop (20));
+        r.removeFromTop (8);
+        resetBtn.setBounds (r.removeFromTop (24));
     }
 
 private:
@@ -678,9 +689,9 @@ private:
     juce::Label soundLabel;
     juce::ComboBox soundBox;
     juce::TextButton testBtn, resetBtn;
-    juce::ToggleButton syncToggle, beepToggle;
+    juce::ToggleButton syncToggle, beepToggle, topToggle;
     std::unique_ptr<CA> soundAttach;
-    std::unique_ptr<BA> syncAttach, beepAttach;
+    std::unique_ptr<BA> syncAttach, beepAttach, topAttach;
 };
 
 class TimerEditor : public juce::AudioProcessorEditor, private juce::Timer
@@ -689,7 +700,9 @@ public:
     explicit TimerEditor (TimerProcessor& p)
         : AudioProcessorEditor (p),
           proc (p),
-          settingsOverlay (p, [this] { triggerReset(); })
+          settingsOverlay (p,
+                           [this] { triggerReset(); },
+                           [this] (bool onTop) { applyAlwaysOnTop (onTop); })
     {
         setLookAndFeel (&lnf);
 
@@ -720,7 +733,7 @@ public:
             pt.speed      = (rng.nextFloat() * 0.0045f + 0.0010f) * (rng.nextBool() ? 1.0f : -1.0f);
             pt.twinklePh  = rng.nextFloat() * juce::MathConstants<float>::twoPi;
             pt.twinkleSpd = rng.nextFloat() * 0.028f + 0.008f;
-            pt.size       = rng.nextFloat() * 1.9f + 0.65f;
+            pt.size       = rng.nextFloat() * 1.8f + 0.6f;
             pt.hueOffset  = (rng.nextFloat() - 0.5f) * 0.18f;
             particles.push_back (pt);
         }
@@ -737,16 +750,14 @@ public:
 
         gearButton.onClick = [this]
         {
-            bool nextOpen = ! settingsOverlay.isVisible();
-            settingsOverlay.setVisible (nextOpen);
-            gearButton.setOpenState (nextOpen);
-            repaint();
+            setSettingsOpen (! settingsOverlay.isVisible());
         };
         addAndMakeVisible (gearButton);
 
+        // Режим «только сфера» по умолчанию (160x160), можно сжать до 130x130 или растянуть
         setResizable (true, true);
-        setResizeLimits (240, 320, 800, 960);
-        setSize (280, 360);
+        setResizeLimits (130, 130, 800, 960);
+        setSize (160, 160);
 
         startTimerHz (60);
     }
@@ -754,6 +765,11 @@ public:
     ~TimerEditor() override
     {
         setLookAndFeel (nullptr);
+    }
+
+    void parentHierarchyChanged() override
+    {
+        applyAlwaysOnTop (proc.value ("top") > 0.5f);
     }
 
     void mouseMove (const juce::MouseEvent& e) override
@@ -770,7 +786,7 @@ public:
         getOrbGeometry (orbCenter, orbRadius);
 
         bool overOrb  = e.position.getDistanceFrom (orbCenter) <= orbRadius * 1.06f;
-        bool overDial = getDialArea().contains (e.position);
+        bool overDial = (! isCompactMode()) && getDialArea().contains (e.position);
 
         if (overOrb != isHoveringOrb || overDial != isHoveringDial)
         {
@@ -786,10 +802,7 @@ public:
     void mouseDown (const juce::MouseEvent& e) override
     {
         if (settingsOverlay.isVisible() && ! settingsOverlay.getBounds().contains (e.getPosition()))
-        {
-            settingsOverlay.setVisible (false);
-            gearButton.setOpenState (false);
-        }
+            setSettingsOpen (false);
 
         juce::Point<float> orbCenter;
         float orbRadius = 0.0f;
@@ -804,7 +817,7 @@ public:
             return;
         }
 
-        if (getDialArea().contains (e.position))
+        if (! isCompactMode() && getDialArea().contains (e.position))
         {
             isDraggingDial = true;
             dialStartSeconds = getCurrentTotalSeconds();
@@ -829,7 +842,6 @@ public:
         float dx = e.position.x - dialDragStartX;
         dialVisualOffset = dx * 0.011f;
 
-        // Плавная прокрутка секунд с автоматическим переходом в минуты и часы
         int deltaSecs = (int) std::round (dx / 2.2f);
         int newTotalSecs = std::clamp (dialStartSeconds + deltaSecs, 0, 23 * 3600 + 59 * 60 + 59);
         applyTotalSeconds (newTotalSecs);
@@ -842,7 +854,7 @@ public:
 
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override
     {
-        if (getDialArea().contains (e.position))
+        if (! isCompactMode() && getDialArea().contains (e.position))
         {
             dialWheelAcc += wheel.deltaY * 5.0f;
             int step = (int) std::trunc (dialWheelAcc);
@@ -852,6 +864,20 @@ public:
                 int curTotal = getCurrentTotalSeconds();
                 dialVisualOffset += step * 0.06f;
                 applyTotalSeconds (std::clamp (curTotal + step * 5, 0, 23 * 3600 + 59 * 60 + 59));
+            }
+            return;
+        }
+
+        // В компактном режиме колесо мыши прямо над сферой меняет время (по 10 сек)
+        if (isCompactMode() && ! proc.running.load())
+        {
+            dialWheelAcc += wheel.deltaY * 4.0f;
+            int step = (int) std::trunc (dialWheelAcc);
+            if (step != 0)
+            {
+                dialWheelAcc -= (float) step;
+                int curTotal = getCurrentTotalSeconds();
+                applyTotalSeconds (std::clamp (curTotal + step * 10, 0, 23 * 3600 + 59 * 60 + 59));
             }
         }
     }
@@ -870,6 +896,7 @@ public:
         auto bounds = getLocalBounds().toFloat();
         float w = bounds.getWidth();
         float h = bounds.getHeight();
+        bool compact = isCompactMode();
 
         juce::Point<float> orbCenter;
         float baseOrbRadius = 0.0f;
@@ -896,17 +923,17 @@ public:
         for (int i = 0; i < 3; ++i)
             units[i]->setAccent (primaryCol);
 
-        // 1. Глубокий атмосферный фон
+        // 1. Фон
         float burstFlash = isBurst ? std::max (0.0f, 1.0f - burstProgress * 5.0f) : 0.0f;
         juce::ColourGradient bgGrad (
             primaryCol.withMultipliedBrightness (0.24f + 0.04f * breath + 0.05f * clickPulse + 0.25f * burstFlash),
-            orbCenter.x + mouseX * 14.0f, orbCenter.y + mouseY * 12.0f,
+            orbCenter.x + mouseX * 12.0f, orbCenter.y + mouseY * 10.0f,
             juce::Colour (0xff07080b), orbCenter.x, h, true);
         g.setGradientFill (bgGrad);
         g.fillAll();
 
         // 2. Внешняя аура
-        float auraScale = isBurst ? (1.15f + 0.45f * burstFlash) : (1.82f + 0.12f * breath + 0.20f * clickPulse);
+        float auraScale = isBurst ? (1.15f + 0.45f * burstFlash) : (1.78f + 0.12f * breath + 0.20f * clickPulse);
         float auraR = baseOrbRadius * auraScale;
         float auraAlpha = isBurst ? (0.14f + 0.35f * burstFlash) : (0.30f + 0.09f * breath + 0.14f * clickPulse + 0.05f * hoverAmount);
         juce::ColourGradient auraGrad (
@@ -920,7 +947,7 @@ public:
         {
             float ripR = baseOrbRadius * (1.02f + rippleProgress * 1.15f);
             float ripAlpha = (1.0f - rippleProgress) * (1.0f - rippleProgress) * 0.65f;
-            float ripStroke = 2.0f * (1.0f - rippleProgress * 0.6f);
+            float ripStroke = 1.9f * (1.0f - rippleProgress * 0.6f);
             g.setColour (primaryCol.withAlpha (ripAlpha));
             g.drawEllipse (orbCenter.x - ripR, orbCenter.y - ripR, ripR * 2.0f, ripR * 2.0f, ripStroke);
         }
@@ -936,6 +963,7 @@ public:
         float cosP = std::cos (camPitch), sinP = std::sin (camPitch);
         float wavePush = rippleActive ? std::sin (rippleProgress * juce::MathConstants<float>::pi) * 0.18f : 0.0f;
         float burstPush = isBurst ? (std::sin (std::min (1.0f, burstProgress * 1.6f) * juce::MathConstants<float>::halfPi) * 0.42f) : 0.0f;
+        float ptSizeScale = std::clamp (baseOrbRadius / 80.0f, 0.55f, 1.35f);
 
         for (const auto& pt : particles)
         {
@@ -960,7 +988,7 @@ public:
             float depthNorm = std::clamp ((z3 / (baseOrbRadius * 2.0f)) * 0.5f + 0.5f, 0.0f, 1.0f);
             float twinkle = 0.45f + 0.55f * (0.5f + 0.5f * std::sin (pt.twinklePh));
             float alpha = (0.12f + 0.62f * depthNorm) * twinkle;
-            float sz = pt.size * persp * (0.62f + 0.52f * depthNorm);
+            float sz = pt.size * ptSizeScale * persp * (0.62f + 0.52f * depthNorm);
 
             auto col = juce::Colour::fromHSV (
                 std::fmod (currentHue + pt.hueOffset + 1.0f, 1.0f), 0.42f, 1.0f, 1.0f);
@@ -988,7 +1016,7 @@ public:
             ? juce::String::formatted ("%02d:%02d:%02d", t / 3600, (t / 60) % 60, t % 60)
             : juce::String::formatted ("%02d:%02d", (t / 60) % 60, t % 60);
 
-        // 4. Целая 3D-сфера или анимация лопания
+        // 4. 3D-сфера или взрыв пузыря
         if (! isBurst || burstProgress < 0.14f)
         {
             float popExpand = isBurst ? (1.0f + burstProgress * 2.2f) : 1.0f;
@@ -1043,7 +1071,7 @@ public:
                 ring.applyTransform (juce::AffineTransform::rotation (rot).translated (orbCenter.x, orbCenter.y));
 
                 g.setColour (secondaryCol.withAlpha (0.24f + 0.10f * breath + 0.15f * clickPulse));
-                g.strokePath (ring, juce::PathStrokeType (1.6f));
+                g.strokePath (ring, juce::PathStrokeType (1.5f));
             }
 
             float coreR = drawR * (0.48f + 0.06f * breath + 0.12f * clickPulse);
@@ -1094,21 +1122,21 @@ public:
         {
             g.setColour (juce::Colours::white.withAlpha (0.34f + 0.35f * resetFlash + 0.18f * hoverAmount));
             g.drawEllipse (orbCenter.x - orbRadius, orbCenter.y - orbRadius,
-                           orbRadius * 2.0f, orbRadius * 2.0f, 1.25f);
+                           orbRadius * 2.0f, orbRadius * 2.0f, 1.2f);
 
             juce::Path rimHighlight;
             rimHighlight.addCentredArc (orbCenter.x, orbCenter.y, orbRadius - 1.5f, orbRadius - 1.5f,
                                         0.0f, -1.05f, 0.25f, true);
             g.setColour (juce::Colours::white.withAlpha (0.85f));
-            g.strokePath (rimHighlight, juce::PathStrokeType (2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            g.strokePath (rimHighlight, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
 
             if (progress > 0.001f)
             {
                 juce::Path progArc;
-                progArc.addCentredArc (orbCenter.x, orbCenter.y, orbRadius + 7.5f, orbRadius + 7.5f,
+                progArc.addCentredArc (orbCenter.x, orbCenter.y, orbRadius + 6.5f, orbRadius + 6.5f,
                                        0.0f, 0.0f, juce::MathConstants<float>::twoPi * progress, true);
                 g.setColour (primaryCol.withAlpha (isRunning ? 0.85f : 0.38f));
-                g.strokePath (progArc, juce::PathStrokeType (2.2f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.strokePath (progArc, juce::PathStrokeType (2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
             }
         }
         else
@@ -1122,7 +1150,7 @@ public:
                     float rr = baseOrbRadius * (1.0f + p * (1.65f + rIdx * 0.35f));
                     float ra = (1.0f - p) * (1.0f - p) * (rIdx == 0 ? 0.85f : 0.45f);
                     g.setColour ((rIdx == 0 ? juce::Colours::white : primaryCol).withAlpha (ra));
-                    g.drawEllipse (orbCenter.x - rr, orbCenter.y - rr, rr * 2.0f, rr * 2.0f, 2.6f * (1.0f - p * 0.7f));
+                    g.drawEllipse (orbCenter.x - rr, orbCenter.y - rr, rr * 2.0f, rr * 2.0f, 2.4f * (1.0f - p * 0.7f));
                 }
             }
 
@@ -1131,7 +1159,7 @@ public:
                 if (d.life <= 0.01f) continue;
                 float dx = orbCenter.x + d.x * baseOrbRadius;
                 float dy = orbCenter.y + d.y * baseOrbRadius;
-                float ds = d.size * (0.4f + 0.6f * d.life);
+                float ds = d.size * ptSizeScale * (0.4f + 0.6f * d.life);
                 auto dc = juce::Colour::fromHSV (std::fmod (currentHue + d.hueOffset + 1.0f, 1.0f), 0.45f, 1.0f, 1.0f);
 
                 g.setColour (dc.withAlpha (d.life * 0.35f));
@@ -1151,81 +1179,91 @@ public:
                             juce::Justification::centred);
 
                 g.setColour (primaryCol.withAlpha (0.72f * doneAlpha));
-                g.setFont (juce::Font (juce::FontOptions (std::clamp (baseOrbRadius * 0.12f, 9.0f, 12.0f), juce::Font::plain))
-                               .withExtraKerningFactor (0.18f));
-                g.drawText ("TAP TO RESET",
+                g.setFont (juce::Font (juce::FontOptions (std::clamp (baseOrbRadius * 0.13f, 8.0f, 12.0f), juce::Font::plain))
+                               .withExtraKerningFactor (0.16f));
+                g.drawText ("RESET",
                             (int) (orbCenter.x - baseOrbRadius), (int) (orbCenter.y + baseOrbRadius * 0.22f),
-                            (int) (baseOrbRadius * 2.0f), 18,
+                            (int) (baseOrbRadius * 2.0f), 16,
                             juce::Justification::centred);
             }
         }
 
         drawParticles (frontPts);
 
-        // Двоеточия между ЧАСЫ : МИН : СЕК
-        g.setColour (juce::Colours::white.withAlpha (0.32f));
-        g.setFont (juce::Font (juce::FontOptions (16.0f, juce::Font::plain)));
-        for (int i = 0; i < 2; ++i)
+        // В расширенном режиме рисуем двоеточия и нижнее колесо
+        if (! compact)
         {
-            int x1 = units[i]->getRight();
-            int x2 = units[i + 1]->getX();
-            int y  = units[i]->getY();
-            int uh = units[i]->getHeight() - 13;
-            g.drawText (":", x1, y, x2 - x1, uh, juce::Justification::centred);
+            g.setColour (juce::Colours::white.withAlpha (0.32f));
+            g.setFont (juce::Font (juce::FontOptions (16.0f, juce::Font::plain)));
+            for (int i = 0; i < 2; ++i)
+            {
+                int x1 = units[i]->getRight();
+                int x2 = units[i + 1]->getX();
+                int y  = units[i]->getY();
+                int uh = units[i]->getHeight() - 13;
+                g.drawText (":", x1, y, x2 - x1, uh, juce::Justification::centred);
+            }
+
+            auto dialArea = getDialArea();
+            float dialRadius = std::max (150.0f, w * 0.56f);
+            auto dialCenter = juce::Point<float> (w * 0.5f, dialArea.getY() + 11.0f + dialRadius);
+            float tickStep = 0.068f;
+            float fractional = std::fmod (dialVisualOffset, tickStep);
+            int halfTicks = 10;
+
+            for (int i = -halfTicks; i <= halfTicks; ++i)
+            {
+                float angle = -juce::MathConstants<float>::halfPi + i * tickStep + fractional;
+                float distFromCenter = std::abs (angle + juce::MathConstants<float>::halfPi) / (halfTicks * tickStep);
+                if (distFromCenter > 1.0f) continue;
+
+                bool isMajor = (std::abs (i) % 5 == 0);
+                float innerR = dialRadius - (isMajor ? 12.0f : 6.5f);
+                float outerR = dialRadius;
+
+                float x1 = dialCenter.x + std::cos (angle) * innerR;
+                float y1 = dialCenter.y + std::sin (angle) * innerR;
+                float x2 = dialCenter.x + std::cos (angle) * outerR;
+                float y2 = dialCenter.y + std::sin (angle) * outerR;
+
+                float fade = 1.0f - distFromCenter;
+                float alpha = (isHoveringDial || isDraggingDial ? 0.62f : 0.36f) * fade;
+                g.setColour (juce::Colours::white.withAlpha (alpha));
+                g.drawLine (x1, y1, x2, y2, isMajor ? 1.6f : 1.0f);
+            }
+
+            g.setColour (primaryCol.withAlpha (isHoveringDial || isDraggingDial ? 0.95f : 0.72f));
+            g.drawLine (w * 0.5f, dialArea.getY() + 3.0f, w * 0.5f, dialArea.getY() + 20.0f, 2.0f);
         }
-
-        // Интерактивная дуговая шкала-колесо внизу
-        auto dialArea = getDialArea();
-        float dialRadius = std::max (150.0f, w * 0.56f);
-        auto dialCenter = juce::Point<float> (w * 0.5f, dialArea.getY() + 11.0f + dialRadius);
-        float tickStep = 0.068f;
-        float fractional = std::fmod (dialVisualOffset, tickStep);
-        int halfTicks = 10;
-
-        for (int i = -halfTicks; i <= halfTicks; ++i)
-        {
-            float angle = -juce::MathConstants<float>::halfPi + i * tickStep + fractional;
-            float distFromCenter = std::abs (angle + juce::MathConstants<float>::halfPi) / (halfTicks * tickStep);
-            if (distFromCenter > 1.0f) continue;
-
-            bool isMajor = (std::abs (i) % 5 == 0);
-            float innerR = dialRadius - (isMajor ? 12.0f : 6.5f);
-            float outerR = dialRadius;
-
-            float x1 = dialCenter.x + std::cos (angle) * innerR;
-            float y1 = dialCenter.y + std::sin (angle) * innerR;
-            float x2 = dialCenter.x + std::cos (angle) * outerR;
-            float y2 = dialCenter.y + std::sin (angle) * outerR;
-
-            float fade = 1.0f - distFromCenter;
-            float alpha = (isHoveringDial || isDraggingDial ? 0.62f : 0.36f) * fade;
-            g.setColour (juce::Colours::white.withAlpha (alpha));
-            g.drawLine (x1, y1, x2, y2, isMajor ? 1.6f : 1.0f);
-        }
-
-        g.setColour (primaryCol.withAlpha (isHoveringDial || isDraggingDial ? 0.95f : 0.72f));
-        g.drawLine (w * 0.5f, dialArea.getY() + 3.0f, w * 0.5f, dialArea.getY() + 20.0f, 2.0f);
     }
 
     void resized() override
     {
         int w = getWidth();
         int h = getHeight();
+        bool compact = isCompactMode();
 
-        gearButton.setBounds (w - 36, 10, 26, 26);
+        int gearSz = compact ? 22 : 26;
+        gearButton.setBounds (w - gearSz - 8, 8, gearSz, gearSz);
 
-        int panelW = std::min (222, w - 20);
-        int panelH = 158;
-        settingsOverlay.setBounds (w - panelW - 10, 42, panelW, panelH);
-
-        int unitW = std::clamp (w / 4 - 12, 46, 78);
-        int colonGap = 12;
-        int totalW = unitW * 3 + colonGap * 2;
-        int startX = (w - totalW) / 2;
-        int unitY = h - 84;
+        int panelW = std::min (222, w - 16);
+        int panelH = 180;
+        settingsOverlay.setBounds (w - panelW - 8, gearButton.getBottom() + 6, panelW, panelH);
 
         for (int i = 0; i < 3; ++i)
-            units[i]->setBounds (startX + i * (unitW + colonGap), unitY, unitW, 40);
+            units[i]->setVisible (! compact);
+
+        if (! compact)
+        {
+            int unitW = std::clamp (w / 4 - 12, 46, 78);
+            int colonGap = 12;
+            int totalW = unitW * 3 + colonGap * 2;
+            int startX = (w - totalW) / 2;
+            int unitY = h - 84;
+
+            for (int i = 0; i < 3; ++i)
+                units[i]->setBounds (startX + i * (unitW + colonGap), unitY, unitW, 40);
+        }
     }
 
 private:
@@ -1250,6 +1288,47 @@ private:
         float x, y, vx, vy, size, life, decay, hueOffset;
     };
 
+    bool isCompactMode() const
+    {
+        return getHeight() < 250 || getWidth() < 210;
+    }
+
+    void applyAlwaysOnTop (bool onTop)
+    {
+        if (auto* top = getTopLevelComponent())
+            top->setAlwaysOnTop (onTop);
+    }
+
+    void setSettingsOpen (bool open)
+    {
+        if (open == settingsOverlay.isVisible())
+            return;
+
+        if (open)
+        {
+            if (getWidth() < 240 || getHeight() < 228)
+            {
+                savedBeforeSettingsW = getWidth();
+                savedBeforeSettingsH = getHeight();
+                expandedForSettings = true;
+                setSize (std::max (getWidth(), 240), std::max (getHeight(), 228));
+            }
+            settingsOverlay.setVisible (true);
+            gearButton.setOpenState (true);
+        }
+        else
+        {
+            settingsOverlay.setVisible (false);
+            gearButton.setOpenState (false);
+            if (expandedForSettings)
+            {
+                expandedForSettings = false;
+                setSize (savedBeforeSettingsW, savedBeforeSettingsH);
+            }
+        }
+        repaint();
+    }
+
     void drawSphericalTime (juce::Graphics& g, const juce::String& text,
                             juce::Point<float> center, float orbRadius,
                             juce::Colour accent, bool urgent, bool isRunning) const
@@ -1257,7 +1336,6 @@ private:
         int len = text.length();
         if (len == 0) return;
 
-        // Более воздушный размер и широкий разлёт, чтобы цифры не слипались
         float fontSize = (len > 5) ? (orbRadius * 0.29f) : (orbRadius * 0.39f);
         auto font = juce::Font (juce::FontOptions (fontSize, juce::Font::bold));
         g.setFont (font);
@@ -1292,7 +1370,7 @@ private:
             juce::Rectangle<float> box (-fontSize * 0.65f, -fontSize * 0.65f, fontSize * 1.3f, fontSize * 1.3f);
 
             g.setColour (juce::Colours::black.withAlpha (0.45f * depthAlpha));
-            g.drawText (ch, box.translated (0.0f, 1.8f), juce::Justification::centred, false);
+            g.drawText (ch, box.translated (0.0f, 1.5f), juce::Justification::centred, false);
 
             g.setColour ((urgent ? juce::Colour (0xffff5533) : accent).withAlpha (0.46f * depthAlpha));
             g.drawText (ch, box, juce::Justification::centred, false);
@@ -1301,15 +1379,18 @@ private:
             g.drawText (ch, box, juce::Justification::centred, false);
         }
 
-        juce::String status = isRunning ? ru ("ACTIVE") : ru ("TAP");
-        g.setFont (juce::Font (juce::FontOptions (std::clamp (orbRadius * 0.12f, 8.5f, 12.0f), juce::Font::plain))
-                       .withExtraKerningFactor (0.22f));
-        g.setColour (juce::Colours::white.withAlpha (isRunning ? 0.55f : 0.42f));
-        g.drawText (status,
-                    (int) (center.x - orbRadius),
-                    (int) (center.y + orbRadius * 0.32f + mouseY * orbRadius * 0.07f),
-                    (int) (orbRadius * 2.0f), 16,
-                    juce::Justification::centred);
+        if (orbRadius >= 46.0f)
+        {
+            juce::String status = isRunning ? ru ("ACTIVE") : ru ("TAP");
+            g.setFont (juce::Font (juce::FontOptions (std::clamp (orbRadius * 0.125f, 7.5f, 12.0f), juce::Font::plain))
+                           .withExtraKerningFactor (0.20f));
+            g.setColour (juce::Colours::white.withAlpha (isRunning ? 0.55f : 0.42f));
+            g.drawText (status,
+                        (int) (center.x - orbRadius),
+                        (int) (center.y + orbRadius * 0.32f + mouseY * orbRadius * 0.07f),
+                        (int) (orbRadius * 2.0f), 14,
+                        juce::Justification::centred);
+        }
     }
 
     juce::Rectangle<float> getDialArea() const
@@ -1321,9 +1402,18 @@ private:
     {
         float w = (float) getWidth();
         float h = (float) getHeight();
-        float topAreaH = std::max (130.0f, h - 94.0f);
-        center = { w * 0.5f, topAreaH * 0.52f };
-        radius = std::clamp (std::min (w * 0.31f, topAreaH * 0.39f), 50.0f, 200.0f);
+
+        if (isCompactMode())
+        {
+            center = { w * 0.5f, h * 0.52f };
+            radius = std::clamp (std::min (w, h) * 0.36f, 40.0f, 120.0f);
+        }
+        else
+        {
+            float topAreaH = std::max (130.0f, h - 94.0f);
+            center = { w * 0.5f, topAreaH * 0.52f };
+            radius = std::clamp (std::min (w * 0.31f, topAreaH * 0.39f), 46.0f, 200.0f);
+        }
     }
 
     int getCurrentTotalSeconds() const
@@ -1480,6 +1570,10 @@ private:
     float dialDragStartX = 0.0f;
     float dialWheelAcc = 0.0f;
     int dialStartSeconds = 300;
+
+    bool expandedForSettings = false;
+    int savedBeforeSettingsW = 160;
+    int savedBeforeSettingsH = 160;
 
     std::unique_ptr<TimeWheelUnit> units[3];
     GearButton gearButton;
